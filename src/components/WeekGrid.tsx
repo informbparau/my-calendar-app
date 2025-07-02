@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Paper, Button, Typography, Dialog, DialogTitle, DialogContent, DialogActions, TextField, FormControlLabel, Checkbox } from '@mui/material';
-import { getFirestore, collection, getDocs, addDoc, query, where } from 'firebase/firestore';
+import { Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Paper, Button, Typography, Dialog, DialogTitle, DialogContent, DialogActions, TextField, FormControlLabel, Checkbox, Select, MenuItem, InputLabel, FormControl } from '@mui/material';
+import { getFirestore, collection, getDocs, addDoc, query, where, deleteDoc, doc } from 'firebase/firestore';
 import { getAuth } from 'firebase/auth';
 import { initializeApp } from 'firebase/app';
 import firebaseConfig from '../firebaseConfig';
@@ -20,6 +20,7 @@ interface SlotData {
   userId: string;
   visibility: 'public' | 'private';
   allowedEmails?: string[];
+  sport: 'tenis' | 'squash' | 'ambele';
 }
 
 const WeekGrid: React.FC = () => {
@@ -30,6 +31,7 @@ const WeekGrid: React.FC = () => {
   const [noteInput, setNoteInput] = useState('');
   const [isPrivate, setIsPrivate] = useState(false);
   const [emailsInput, setEmailsInput] = useState('');
+  const [sportInput, setSportInput] = useState<'tenis' | 'squash' | 'ambele'>('tenis');
   const app = initializeApp(firebaseConfig);
   const db = getFirestore(app);
   const auth = getAuth(app);
@@ -50,6 +52,7 @@ const WeekGrid: React.FC = () => {
             userId: data.userId,
             visibility: data.visibility || 'public',
             allowedEmails: data.allowedEmails || [],
+            sport: data.sport || 'tenis',
           };
         });
         setSlots(slotsData);
@@ -87,6 +90,7 @@ const WeekGrid: React.FC = () => {
       setNoteInput(slot?.note || '');
       setIsPrivate(slot?.visibility === 'private');
       setEmailsInput(slot?.allowedEmails?.join(', ') || '');
+      setSportInput(slot?.sport || 'tenis');
       // Nu modific selectedSlots!
     } else if (event && event.shiftKey && lastSelectedSlot) {
       // SHIFT+Click: selectează intervalul doar pe aceeași zi (coloană)
@@ -120,6 +124,7 @@ const WeekGrid: React.FC = () => {
     setNoteInput('');
     setIsPrivate(false);
     setEmailsInput('');
+    setSportInput('tenis');
   };
 
   const handleSave = async () => {
@@ -134,12 +139,13 @@ const WeekGrid: React.FC = () => {
         note: noteInput,
         visibility,
         allowedEmails,
+        sport: sportInput,
       });
     }
     setSlots(prev => {
       const updated = { ...prev };
       for (const slotKey of selectedSlots) {
-        updated[slotKey] = { note: noteInput, userId: user.uid, visibility, allowedEmails };
+        updated[slotKey] = { note: noteInput, userId: user.uid, visibility, allowedEmails, sport: sportInput };
       }
       return updated;
     });
@@ -148,6 +154,23 @@ const WeekGrid: React.FC = () => {
     setNoteInput('');
     setIsPrivate(false);
     setEmailsInput('');
+    setSportInput('tenis');
+  };
+
+  const handleDeleteSlot = async (slotKey: string) => {
+    if (!user) return;
+    // Caută documentul cu slotKey și userId
+    const slotsCol = collection(db, 'tennisSlots');
+    const q = query(slotsCol, where('slot', '==', slotKey), where('userId', '==', user.uid), where('week', '==', weekStart.format('YYYY-MM-DD')));
+    const slotsSnap = await getDocs(q);
+    for (const docSnap of slotsSnap.docs) {
+      await deleteDoc(doc(db, 'tennisSlots', docSnap.id));
+    }
+    setSlots(prev => {
+      const updated = { ...prev };
+      delete updated[slotKey];
+      return updated;
+    });
   };
 
   const renderTable = () => (
@@ -174,16 +197,33 @@ const WeekGrid: React.FC = () => {
                 return (
                   <TableCell key={slotKey} style={{ background: isSelected ? '#bbdefb' : undefined }}>
                     {visible ? (
-                      <Button
-                        variant={slot ? 'contained' : isSelected ? 'contained' : 'outlined'}
-                        color={slot ? 'success' : isSelected ? 'primary' : 'primary'}
-                        size="small"
-                        onClick={e => handleSlotClick(dayIdx, minutes, e)}
-                        onDoubleClick={e => handleSlotClick(dayIdx, minutes, { ...e, detail: 2 })}
-                        style={{ minWidth: 80 }}
-                      >
-                        {slot ? (slot.note ? slot.note : (slot.visibility === 'private' ? 'Privat' : 'Liber')) : isSelected ? 'Selectat' : 'Marchează'}
-                      </Button>
+                      <>
+                        <Button
+                          variant={slot ? 'contained' : isSelected ? 'contained' : 'outlined'}
+                          color={slot ? 'success' : isSelected ? 'primary' : 'primary'}
+                          size="small"
+                          onClick={e => handleSlotClick(dayIdx, minutes, e)}
+                          onDoubleClick={e => handleSlotClick(dayIdx, minutes, { ...e, detail: 2 })}
+                          style={{ minWidth: 80, marginRight: slot && slot.userId === user?.uid ? 8 : 0 }}
+                        >
+                          {slot
+                            ? (slot.sport === 'ambele' ? 'Tenis/Squash' : slot.sport.charAt(0).toUpperCase() + slot.sport.slice(1))
+                            : isSelected
+                              ? 'Selectat'
+                              : 'Marchează'}
+                        </Button>
+                        {slot && slot.userId === user?.uid && (
+                          <Button
+                            variant="outlined"
+                            color="error"
+                            size="small"
+                            onClick={() => handleDeleteSlot(slotKey)}
+                            style={{ minWidth: 40 }}
+                          >
+                            Eliberează
+                          </Button>
+                        )}
+                      </>
                     ) : (
                       <Typography variant="caption" color="textSecondary">Privat</Typography>
                     )}
@@ -200,22 +240,43 @@ const WeekGrid: React.FC = () => {
   return (
     <div style={{ maxWidth: '100vw', margin: '0 auto', overflowX: 'auto' }}>
       <Typography variant="h5" align="center" gutterBottom>
-        Calendar săptămânal tenis (sloturi de 30 min, selecție multiplă, notițe și vizibilitate)
+        Calendar săptămânal tenis/squash (sloturi de 30 min, selecție multiplă, notițe, vizibilitate, sport)
       </Typography>
       <div style={{ minWidth: 1400 }}>
         {renderTable()}
       </div>
+      {selectedSlots.length > 0 && (
+        <Button
+          variant="outlined"
+          color="secondary"
+          style={{ margin: '16px 0' }}
+          onClick={() => setSelectedSlots([])}
+        >
+          Renunță la selecție
+        </Button>
+      )}
       <Dialog open={dialogOpen && selectedSlots.length > 0} onClose={() => { setDialogOpen(false); setSelectedSlots([]); }}>
         <DialogTitle>Adaugă/editează sloturi selectate</DialogTitle>
         <DialogContent>
-          <TextField
-            label="Notiță (opțional)"
-            value={noteInput}
-            onChange={e => setNoteInput(e.target.value)}
-            fullWidth
-            autoFocus
-            style={{ marginBottom: 16 }}
-          />
+          <Typography variant="subtitle1" style={{ marginBottom: 8 }}>Alege sportul:</Typography>
+          <FormControl component="fieldset" style={{ marginBottom: 16 }}>
+            <FormControlLabel
+              control={<Checkbox checked={sportInput === 'tenis' || sportInput === 'ambele'} onChange={e => {
+                if (e.target.checked && sportInput === 'squash') setSportInput('ambele');
+                else if (e.target.checked) setSportInput('tenis');
+                else if (sportInput === 'ambele') setSportInput('squash');
+              }} />}
+              label="Tenis"
+            />
+            <FormControlLabel
+              control={<Checkbox checked={sportInput === 'squash' || sportInput === 'ambele'} onChange={e => {
+                if (e.target.checked && sportInput === 'tenis') setSportInput('ambele');
+                else if (e.target.checked) setSportInput('squash');
+                else if (sportInput === 'ambele') setSportInput('tenis');
+              }} />}
+              label="Squash"
+            />
+          </FormControl>
           <FormControlLabel
             control={<Checkbox checked={isPrivate} onChange={e => setIsPrivate(e.target.checked)} />}
             label="Slot privat (doar pentru anumite emailuri)"
@@ -229,6 +290,14 @@ const WeekGrid: React.FC = () => {
               style={{ marginTop: 8 }}
             />
           )}
+          <TextField
+            label="Notiță (doar pentru mine, opțional)"
+            value={noteInput}
+            onChange={e => setNoteInput(e.target.value)}
+            fullWidth
+            style={{ marginTop: 16 }}
+            helperText="Notițele sunt vizibile doar pentru tine."
+          />
         </DialogContent>
         <DialogActions>
           <Button onClick={() => { setDialogOpen(false); setSelectedSlots([]); }}>Anulează</Button>
